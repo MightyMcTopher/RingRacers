@@ -3493,7 +3493,7 @@ void G_FinishExitLevel(void)
 				if (raceroundspassed >= racesbeforechange) {
 					oldshoutcolor = cv_shoutcolor.value;
 					CV_SetValue(&cv_shoutcolor, 5);
-					char *gtchangemsg = "Get ready to BATTLE this round!";
+					char gtchangemsg[] = "Get ready to BATTLE this round!";
 					DoSayCommand(gtchangemsg, 0, HU_SHOUT, 0);
 					CV_SetValue(&cv_shoutcolor, oldshoutcolor);
 					CON_LogMessage(M_GetText(" Switching game type to BATTLE"));
@@ -3503,7 +3503,7 @@ void G_FinishExitLevel(void)
 				else if (raceroundspassed >= racesbeforechange - 1) {
 					oldshoutcolor = cv_shoutcolor.value;
 					CV_SetValue(&cv_shoutcolor, 5);
-					char *gtchangemsg = "Gametype will switch to BATTLE after this race!";
+					char gtchangemsg[] = "Gametype will switch to BATTLE after this race!";
 					DoSayCommand(gtchangemsg, 0, HU_SHOUT, 0);
 					CV_SetValue(&cv_shoutcolor, oldshoutcolor);
 				}
@@ -3520,7 +3520,7 @@ void G_FinishExitLevel(void)
 				if (battleroundspassed >= battlesbeforechange) {
 					oldshoutcolor = cv_shoutcolor.value;
 					CV_SetValue(&cv_shoutcolor, 8);
-					char *gtchangemsg = "Get ready to RACE this round!";
+					char gtchangemsg[] = "Get ready to RACE this round!";
 					DoSayCommand(gtchangemsg, 0, HU_SHOUT, 0);
 					CV_SetValue(&cv_shoutcolor, oldshoutcolor);
 					CON_LogMessage(M_GetText(" Switching game type to RACE"));
@@ -3530,7 +3530,7 @@ void G_FinishExitLevel(void)
 				else if (battleroundspassed >= battlesbeforechange - 1) {
 					oldshoutcolor = cv_shoutcolor.value;
 					CV_SetValue(&cv_shoutcolor, 8);
-					char *gtchangemsg = "Gametype will switch to RACE after this battle!";
+					char gtchangemsg[] = "Gametype will switch to RACE after this battle!";
 					DoSayCommand(gtchangemsg, 0, HU_SHOUT, 0);
 					CV_SetValue(&cv_shoutcolor, oldshoutcolor);
 				}
