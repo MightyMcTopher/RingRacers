@@ -19,14 +19,17 @@
 #include "k_profiles.h"
 #include "k_pwrlv.h"
 #include "k_serverstats.h"
+#include "k_vote.h"
 #include "k_webstatus.h"
+#include "p_tick.h"
 #include "r_skins.h"
 #include "w_wad.h"
+#include "z_zone.h"
 
-#define CHECK_SECONDS 2 // how often to look for changes
+#define CHECK_SECONDS 1 // how often to look for changes
 #define ALIVE_SECONDS 10 // rewrite at least this often, so a reader can spot a stale file
 
-static char status[32768]; // MAXPLAYERS entries need about half of this
+static char status[65536]; // a full server in the middle of a vote needs about half of this
 static size_t length;
 
 static void Add(const char *fmt, ...)
@@ -137,6 +140,133 @@ static void AddPlayer(INT32 i)
 	Add("}");
 }
 
+// A map's name, title, and where it is, so the web page can read its picture.
+// Every part starts with a comma.
+static void AddMap(INT32 mapnum)
+{
+	const mapheader_t *header;
+	char *title;
+
+	if (mapnum < 0 || mapnum >= nummapheaders || (header = mapheaderinfo[mapnum]) == NULL)
+		return;
+
+	if (header->lumpname)
+	{
+		Add(",\"map\":");
+		AddString(header->lumpname);
+	}
+
+	title = G_BuildMapTitle(mapnum + 1);
+	if (title)
+	{
+		Add(",\"title\":");
+		AddString(title);
+		Z_Free(title);
+	}
+
+	if (header->lumpnum != LUMPERROR)
+	{
+		const UINT16 wad = WADFILENUM(header->lumpnum), lump = LUMPNUM(header->lumpnum);
+
+		if (wad < numwadfiles && lump < wadfiles[wad]->numlumps)
+		{
+			Add(",\"mapfile\":");
+			AddString(wadfiles[wad]->filename);
+			Add(",\"maplump\":");
+			AddString(wadfiles[wad]->lumpinfo[lump].fullname);
+			Add(",\"mapindex\":%d", lump);
+		}
+	}
+}
+
+// The maps being voted on, and who voted for which
+static void AddVote(void)
+{
+	boolean first = true;
+	INT32 i;
+
+	Add(",\"votemaps\":[");
+	for (i = 0; i < VOTE_NUM_LEVELS; i++)
+	{
+		Add("%s{\"encore\":%s,\"struck\":%s", i ? "," : "",
+			(g_voteLevels[i][1] & VOTE_MOD_ENCORE) ? "true" : "false",
+			g_votes_striked[i] ? "true" : "false");
+		AddMap(g_voteLevels[i][0]);
+		Add("}");
+	}
+
+	Add("],\"votes\":[");
+	for (i = 0; i < VOTE_TOTAL; i++)
+	{
+		if (g_votes[i] < 0 || g_votes[i] >= VOTE_NUM_LEVELS)
+			continue;
+		if (i != VOTE_SPECIAL && !playeringame[i])
+			continue;
+
+		Add("%s{\"vote\":%d", first ? "" : ",", g_votes[i]);
+		first = false;
+
+		if (i != VOTE_SPECIAL)
+		{
+			Add(",\"name\":");
+			AddString(player_names[i]);
+			if (players[i].skin >= 0 && players[i].skin < numskins)
+				AddIcon(&players[i]);
+		}
+		Add("}");
+	}
+	Add("]");
+
+	// g_pickedVote is whose vote won, not which map
+	if (g_pickedVote >= 0 && g_pickedVote < VOTE_TOTAL
+		&& g_votes[g_pickedVote] >= 0 && g_votes[g_pickedVote] < VOTE_NUM_LEVELS)
+		Add(",\"picked\":%d", g_votes[g_pickedVote]);
+}
+
+// The build, and what is being played
+static void AddServer(void)
+{
+	Add("{\"version\":");
+	AddString(VERSIONSTRING);
+	Add(",\"branch\":");
+	AddString(compbranch);
+	Add(",\"revision\":");
+	AddString(comprevision);
+	Add(",\"built\":");
+	AddString(compdate);
+
+	if (gametype >= 0 && gametype < numgametypes && gametypes[gametype])
+	{
+		Add(",\"gametype\":");
+		AddString(gametypes[gametype]->name);
+	}
+
+	Add(",\"state\":\"%s\"",
+		gamestate == GS_LEVEL ? "level" :
+		gamestate == GS_INTERMISSION ? "intermission" :
+		gamestate == GS_VOTING ? "voting" :
+		gamestate == GS_WAITINGPLAYERS ? "waiting" : "other");
+
+	if (gamestate == GS_LEVEL)
+	{
+		// As the time it started, so the status only changes when the game does.
+		// It moves along if the game is paused, hence the comparison.
+		static time_t mapstarted = 0;
+		const time_t started = time(NULL) - (time_t)(leveltime / TICRATE);
+
+		if (started > mapstarted + 1 || started < mapstarted - 1)
+			mapstarted = started;
+		Add(",\"mapstarted\":%ld", (long)mapstarted);
+	}
+
+	AddMap(gamemap - 1);
+
+	if (gamestate == GS_VOTING)
+		AddVote();
+
+	Add("}");
+}
+
 void K_UpdateWebStatus(void)
 {
 	static const char *path = NULL;
@@ -174,7 +304,9 @@ void K_UpdateWebStatus(void)
 		first = false;
 		AddPlayer(i);
 	}
-	Add("]}\n");
+	Add("],\"server\":");
+	AddServer();
+	Add("}\n");
 
 	if (length >= sizeof status)
 		return; // never write a cut-off list
