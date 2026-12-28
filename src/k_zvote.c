@@ -25,6 +25,7 @@
 #include "r_fps.h"
 #include "byteptr.h"
 #include "s_sound.h"
+#include "console.h" // McTophia: CON_LogMessage
 
 extern consvar_t cv_zvote_quorum;
 extern consvar_t cv_zvote_spectators;
@@ -32,6 +33,47 @@ extern consvar_t cv_zvote_length;
 extern consvar_t cv_zvote_delay;
 
 midVote_t g_midVote = {0};
+
+//McTophia
+// These only print to the server's console and log file, never in game.
+static void K_LogMidVote(const char *who, const char *what)
+{
+	const char *action = "do something unknown";
+	const char *target = "";
+
+	if (server == false || demo.playback == true)
+	{
+		return;
+	}
+
+	switch (g_midVote.type)
+	{
+		case MVT_KICK:
+			action = "kick ";
+			break;
+		case MVT_MUTE:
+			action = "mute ";
+			break;
+		case MVT_RTV:
+			action = "exit this level";
+			break;
+		case MVT_RUNITBACK:
+			action = "restart the level";
+			break;
+		default:
+			break;
+	}
+
+	if (g_midVote.victim != NULL)
+	{
+		target = player_names[g_midVote.victim - players];
+	}
+
+	CON_LogMessage(va("[Z-VOTE] %s %s %s%s (%d/%d)\n",
+		who, what, action, target,
+		K_CountMidVotes(), K_RequiredMidVotes()));
+}
+//end
 
 typedef void (*K_ZVoteFinishCallback)(void);
 
@@ -342,7 +384,19 @@ static void Got_SetZVote(const UINT8 **cp, INT32 playernum)
 
 	S_StartSound(NULL, sfx_gshad);
 
+	//McTophia
+	const int alreadyvoted = g_midVote.votes[playernum];
+	//end
+
 	g_midVote.votes[playernum] = true;
+
+	//McTophia
+	// Skip repeats, late votes, and votes that don't count (such as the victim's).
+	if (!alreadyvoted && g_midVote.end == 0 && K_PlayerIDMidVoted(playernum) == true)
+	{
+		K_LogMidVote(player_names[playernum], "has voted in favor:");
+	}
+	//end
 }
 
 /*--------------------------------------------------
@@ -737,7 +791,10 @@ void K_InitNewMidVote(player_t *caller, midVoteType_e type, INT32 variable, play
 	g_midVote.variable = variable;
 	g_midVote.victim = victim;
 
-	if (server || IsPlayerAdmin(consoleplayer))
+	//McTophia
+	// The server logs this itself below, so only admins need the chat line.
+	if (!server && IsPlayerAdmin(consoleplayer))
+	//end
 	{
 		if (victim)
 			HU_AddChatText(va("%s called a vote to %s %s\n", player_names[caller-players], g_midVoteTypeDefs[type].name, player_names[victim-players]), true);
@@ -748,6 +805,10 @@ void K_InitNewMidVote(player_t *caller, midVoteType_e type, INT32 variable, play
 	S_StartSound(NULL, sfx_cdfm67);
 
 	g_midVote.votes[caller - players] = true;
+
+	//McTophia
+	K_LogMidVote(player_names[caller - players], "has called a vote to");
+	//end
 
 	for (i = 0; i <= splitscreen; i++)
 	{
@@ -925,6 +986,10 @@ void K_TickMidVote(void)
 		g_midVote.end++;
 		g_midVote.endVotes = numVotes;
 		g_midVote.endRequired = requiredVotes;
+
+		//McTophia
+		K_LogMidVote("Vote", (numVotes >= requiredVotes) ? "passed:" : "failed:");
+		//end
 		return;
 	}
 
