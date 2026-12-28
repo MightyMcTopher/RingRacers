@@ -163,6 +163,7 @@ add_executable(SRB2SDL2 MACOSX_BUNDLE WIN32
 	k_rank.cpp
 	k_vote.c
 	k_serverstats.c
+	k_webstatus.c
 	k_zvote.c
 	k_mapuser.c
 	k_powerup.cpp

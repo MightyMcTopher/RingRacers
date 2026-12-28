@@ -67,6 +67,7 @@
 #include "g_party.h"
 #include "k_vote.h"
 #include "k_serverstats.h"
+#include "k_webstatus.h"
 #include "k_zvote.h"
 #include "music.h"
 #include "k_bans.h"
@@ -7598,6 +7599,8 @@ void NetUpdate(void)
 	}
 
 	FileSendTicker();
+
+	K_UpdateWebStatus(); // McTophia: player list for the web console
 }
 
 static INT32 BiggestOpusFrameLength(INT32 samples)
