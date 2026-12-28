@@ -63,8 +63,23 @@ static void AddString(const char *text)
 	Add("\"");
 }
 
-// Where to find the character's icon, and the color to draw it in. The web page
-// reads the picture itself, since a dedicated server has no graphics loaded.
+// Which file something is in, and where in there
+static void AddLump(const char *what, lumpnum_t lumpnum)
+{
+	const UINT16 wad = WADFILENUM(lumpnum), lump = LUMPNUM(lumpnum);
+
+	if (lumpnum == LUMPERROR || wad >= numwadfiles || lump >= wadfiles[wad]->numlumps)
+		return;
+
+	Add(",\"%sfile\":", what);
+	AddString(wadfiles[wad]->filename);
+	Add(",\"%slump\":", what);
+	AddString(wadfiles[wad]->lumpinfo[lump].fullname);
+	Add(",\"%sindex\":%d", what, lump);
+}
+
+// Where to find the character's icons, and the color to draw them in. The web page
+// reads the pictures itself, since a dedicated server has no graphics loaded.
 static void AddIcon(const player_t *player)
 {
 	const skin_t *skin = skins[player->skin];
@@ -83,19 +98,12 @@ static void AddIcon(const player_t *player)
 		Add("]");
 	}
 
-	if (sprdef->numframes > FACE_RANK && sprdef->spriteframes)
+	if (sprdef->spriteframes)
 	{
-		const lumpnum_t lumpnum = sprdef->spriteframes[FACE_RANK].lumppat[0];
-		const UINT16 wad = WADFILENUM(lumpnum), lump = LUMPNUM(lumpnum);
-
-		if (lumpnum != LUMPERROR && wad < numwadfiles && lump < wadfiles[wad]->numlumps)
-		{
-			Add(",\"iconfile\":");
-			AddString(wadfiles[wad]->filename);
-			Add(",\"iconlump\":");
-			AddString(wadfiles[wad]->lumpinfo[lump].fullname);
-			Add(",\"iconindex\":%d", lump);
-		}
+		if (sprdef->numframes > FACE_RANK)
+			AddLump("icon", sprdef->spriteframes[FACE_RANK].lumppat[0]);
+		if (sprdef->numframes > FACE_MINIMAP)
+			AddLump("mini", sprdef->spriteframes[FACE_MINIMAP].lumppat[0]);
 	}
 }
 
@@ -164,19 +172,7 @@ static void AddMap(INT32 mapnum)
 		Z_Free(title);
 	}
 
-	if (header->lumpnum != LUMPERROR)
-	{
-		const UINT16 wad = WADFILENUM(header->lumpnum), lump = LUMPNUM(header->lumpnum);
-
-		if (wad < numwadfiles && lump < wadfiles[wad]->numlumps)
-		{
-			Add(",\"mapfile\":");
-			AddString(wadfiles[wad]->filename);
-			Add(",\"maplump\":");
-			AddString(wadfiles[wad]->lumpinfo[lump].fullname);
-			Add(",\"mapindex\":%d", lump);
-		}
-	}
+	AddLump("map", header->lumpnum);
 }
 
 // The maps being voted on, and who voted for which
@@ -249,14 +245,27 @@ static void AddServer(void)
 
 	if (gamestate == GS_LEVEL)
 	{
-		// As the time it started, so the status only changes when the game does.
-		// It moves along if the game is paused, hence the comparison.
 		static time_t mapstarted = 0;
+		static tic_t lasttime = 0;
+		static UINT8 still = 0;
 		const time_t started = time(NULL) - (time_t)(leveltime / TICRATE);
 
-		if (started > mapstarted + 1 || started < mapstarted - 1)
-			mapstarted = started;
-		Add(",\"mapstarted\":%ld", (long)mapstarted);
+		// The clock stops when the server is paused, or idling with nobody on
+		if (leveltime != lasttime)
+			still = 0;
+		else if (still < 2)
+			still++;
+		lasttime = leveltime;
+
+		if (still >= 2)
+			Add(",\"stoppedat\":%u", (unsigned)(leveltime / TICRATE));
+		else
+		{
+			// As the time it started, so the status only changes when the game does
+			if (started > mapstarted + 1 || started < mapstarted - 1)
+				mapstarted = started;
+			Add(",\"mapstarted\":%ld", (long)mapstarted);
+		}
 	}
 
 	AddMap(gamemap - 1);
@@ -278,7 +287,7 @@ void K_UpdateWebStatus(void)
 	char temp[1024];
 	boolean first = true;
 	FILE *f;
-	INT32 i;
+	INT32 i, bots = 0;
 
 	if (!checked)
 	{
@@ -297,14 +306,19 @@ void K_UpdateWebStatus(void)
 	Add("{\"max\":%d,\"players\":[", min(MAXPLAYERS-1, cv_maxconnections.value));
 	for (i = 0; i < MAXPLAYERS; i++)
 	{
-		if (!playeringame[i] || players[i].bot)
+		if (!playeringame[i])
 			continue;
+		if (players[i].bot)
+		{
+			bots++;
+			continue;
+		}
 		if (!first)
 			Add(",");
 		first = false;
 		AddPlayer(i);
 	}
-	Add("],\"server\":");
+	Add("],\"bots\":%d,\"server\":", bots);
 	AddServer();
 	Add("}\n");
 
