@@ -268,6 +268,7 @@ static void AddServer(void)
 		}
 	}
 
+	Add(",\"encore\":%s", encoremode ? "true" : "false");
 	AddMap(gamemap - 1);
 
 	if (gamestate == GS_VOTING)
