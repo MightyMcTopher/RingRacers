@@ -3090,6 +3090,11 @@ static void Got_KickCmd(const UINT8 **p, INT32 playernum)
 		}
 	}
 
+	// McTophia: a player can be kicked twice in a row. The second time they are already
+	// gone, and a dedicated server would mistake them for itself and quit its own game.
+	if (server && !playeringame[pnum])
+		return;
+
 	if (playernode[pnum] == servernode)
 	{
 		CONS_Printf(M_GetText("Ignoring kick attempt from %s on node %d (it's the server)\n"), player_names[playernum], servernode);
