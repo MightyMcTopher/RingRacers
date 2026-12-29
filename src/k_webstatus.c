@@ -237,6 +237,7 @@ static void AddServer(void)
 		AddString(gametypes[gametype]->name);
 	}
 
+	Add(",\"gear\":%d", gamespeed + 1);
 	Add(",\"state\":\"%s\"",
 		gamestate == GS_LEVEL ? "level" :
 		gamestate == GS_INTERMISSION ? "intermission" :
