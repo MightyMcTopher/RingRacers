@@ -3547,6 +3547,8 @@ void D_ClientServerInit(void)
 	RegisterNetXCmd(XD_REMOVEPLAYER, Got_RemovePlayer);
 	RegisterNetXCmd(XD_ADDBOT, Got_AddBot);
 
+	COM_AddCommand("chatmute", Command_ChatMute); // McTophia
+	COM_AddCommand("chatunmute", Command_ChatUnmute);
 	COM_AddCommand("servermute", Command_ServerMute);
 	COM_AddCommand("serverunmute", Command_ServerUnmute);
 	COM_AddCommand("serverdeafen", Command_ServerDeafen);
@@ -5212,6 +5214,12 @@ static void PT_Say(int node)
 	}
 
 	stop_spamming[say.source] = 4;
+
+	if (K_IsChatMuted(say.source)) // McTophia
+	{
+		SendServerNotice(say.source, "An admin muted you, so nobody sees your messages.");
+		return;
+	}
 
 	serverplayer_t *stats = SV_GetStatsByPlayerIndex(say.source);
 

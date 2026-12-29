@@ -15,12 +15,15 @@
 #include "d_clisrv.h"
 #include "d_netcmd.h"
 #include "g_game.h"
+#include "command.h"
+#include "console.h"
 #include "i_net.h"
 #include "k_profiles.h"
 #include "k_pwrlv.h"
 #include "k_serverstats.h"
 #include "k_vote.h"
 #include "k_webstatus.h"
+#include "m_cond.h"
 #include "p_tick.h"
 #include "r_skins.h"
 #include "w_wad.h"
@@ -31,11 +34,20 @@
 
 static char status[65536]; // a full server in the middle of a vote needs about half of this
 static size_t length;
+static FILE *listfile = NULL; // set while writing the list of maps, which can be much longer
 
 static void Add(const char *fmt, ...)
 {
 	va_list args;
 	int written;
+
+	if (listfile)
+	{
+		va_start(args, fmt);
+		vfprintf(listfile, fmt, args);
+		va_end(args);
+		return;
+	}
 
 	if (length >= sizeof status)
 		return;
@@ -107,6 +119,102 @@ static void AddIcon(const player_t *player)
 	}
 }
 
+#define MAXMUTED 256
+
+static struct
+{
+	UINT8 key[PUBKEYLENGTH];
+	char address[64]; // only for guests, who all have the same key
+} muted[MAXMUTED];
+static size_t nummuted = 0;
+
+static void MuteIdentity(INT32 playernum, UINT8 *key, char *address)
+{
+	const char *full;
+	char *port;
+
+	memcpy(key, players[playernum].public_key, PUBKEYLENGTH);
+	address[0] = '\0';
+
+	if (PR_IsKeyGuest(key) && playernode[playernum] != UINT8_MAX
+		&& I_GetNodeAddress && (full = I_GetNodeAddress(playernode[playernum])) != NULL)
+	{
+		strlcpy(address, full, 64);
+		port = strrchr(address, ':');
+		if (port)
+			*port = '\0';
+	}
+}
+
+// Where they are in the list of muted players, or -1
+static INT32 FindMuted(INT32 playernum)
+{
+	UINT8 key[PUBKEYLENGTH];
+	char address[64];
+	size_t i;
+
+	MuteIdentity(playernum, key, address);
+	for (i = 0; i < nummuted; i++)
+	{
+		if (!memcmp(muted[i].key, key, PUBKEYLENGTH) && !strcmp(muted[i].address, address))
+			return (INT32)i;
+	}
+	return -1;
+}
+
+boolean K_IsChatMuted(INT32 playernum)
+{
+	return nummuted > 0 && FindMuted(playernum) != -1;
+}
+
+static void ChatMute(boolean mute)
+{
+	INT32 playernum, i;
+
+	if (COM_Argc() < 2)
+	{
+		CONS_Printf("%s <playername/playernum>: %s\n", COM_Argv(0),
+			mute ? "stop a player from using text chat" : "let a player use text chat again");
+		return;
+	}
+
+	if (!server || !netgame)
+	{
+		CONS_Printf("Only the server can use this.\n");
+		return;
+	}
+
+	playernum = nametonum(COM_Argv(1));
+	if (playernum == -1 || !playeringame[playernum] || players[playernum].bot)
+		return;
+
+	i = FindMuted(playernum);
+	if (mute && i == -1)
+	{
+		if (nummuted >= MAXMUTED)
+		{
+			CONS_Printf("Too many players are muted.\n");
+			return;
+		}
+		MuteIdentity(playernum, muted[nummuted].key, muted[nummuted].address);
+		nummuted++;
+	}
+	else if (!mute && i != -1)
+		muted[i] = muted[--nummuted];
+
+	CONS_Printf("%s %s use text chat.\n", player_names[playernum], mute ? "can't" : "can");
+}
+
+void Command_ChatMute(void)
+{
+	ChatMute(true);
+}
+
+void Command_ChatUnmute(void)
+{
+	ChatMute(false);
+}
+
 static void AddPlayer(INT32 i)
 {
 	const player_t *player = &players[i];
@@ -129,6 +237,10 @@ static void AddPlayer(INT32 i)
 	Add(",\"spectator\":%s,\"admin\":%s",
 		player->spectator ? "true" : "false",
 		IsPlayerAdmin(i) ? "true" : "false");
+
+	Add(",\"muted\":%s,\"voicemuted\":%s",
+		K_IsChatMuted(i) ? "true" : "false",
+		(player->pflags2 & PF2_SERVERMUTE) ? "true" : "false");
 
 	if (node != UINT8_MAX)
 	{
@@ -237,7 +349,7 @@ static void AddServer(void)
 		AddString(gametypes[gametype]->name);
 	}
 
-	Add(",\"gear\":%d", gamespeed + 1);
+	Add(",\"gear\":%d,\"gearset\":%d", gamespeed + 1, cv_kartspeed.value + 1);
 	Add(",\"state\":\"%s\"",
 		gamestate == GS_LEVEL ? "level" :
 		gamestate == GS_INTERMISSION ? "intermission" :
@@ -278,8 +390,67 @@ static void AddServer(void)
 	Add("}");
 }
 
+// Every map the server can change to, for the web console's list
+static void WriteMapList(const char *statuspath)
+{
+	char path[1024], temp[1040];
+	const char *slash = strrchr(statuspath, '/');
+	const int folder = slash ? (int)(slash - statuspath) + 1 : 0;
+	boolean first = true, good;
+	INT32 i, j;
+
+	if (snprintf(path, sizeof path, "%.*sweb-maps.json", folder, statuspath) >= (int)sizeof path)
+		return;
+	snprintf(temp, sizeof temp, "%s.new", path);
+
+	listfile = fopen(temp, "w");
+	if (!listfile)
+		return;
+
+	Add("{\"maps\":[");
+	for (i = 0; i < nummapheaders; i++)
+	{
+		const mapheader_t *header = mapheaderinfo[i];
+		boolean any = false;
+
+		if (!header || !header->lumpname || header->lumpnum == LUMPERROR
+			|| (header->menuflags & LF2_HIDEINMENU))
+			continue;
+
+		for (j = 0; j < numgametypes && gametypes[j]; j++)
+		{
+			// GTR_NOMP is the tutorial, which locks all of these commands
+			if (!(header->typeoflevel & gametypes[j]->tol) || (gametypes[j]->rules & GTR_NOMP))
+				continue;
+			if (!any)
+				Add("%s{\"modes\":[", first ? "" : ",\n");
+			else
+				Add(",");
+			AddString(gametypes[j]->name);
+			any = true;
+		}
+		if (!any)
+			continue;
+
+		first = false;
+		Add("],\"locked\":%s", M_MapLocked(i + 1) ? "true" : "false");
+		AddMap(i);
+		Add("}");
+	}
+	Add("]}\n");
+
+	good = !ferror(listfile);
+	if (fclose(listfile) != 0)
+		good = false;
+	listfile = NULL;
+	if (good)
+		rename(temp, path);
+}
+
 void K_UpdateWebStatus(void)
 {
+	static INT32 listedmap = -1;
+	static UINT16 listedwads = 0;
 	static const char *path = NULL;
 	static boolean checked = false;
 	static char previous[sizeof status];
@@ -303,6 +474,14 @@ void K_UpdateWebStatus(void)
 	if (now >= lastcheck && now - lastcheck < CHECK_SECONDS)
 		return;
 	lastcheck = now;
+
+	// Add-ons bring maps, and playing can unlock some
+	if (listedwads != numwadfiles || listedmap != gamemap)
+	{
+		listedwads = numwadfiles;
+		listedmap = gamemap;
+		WriteMapList(path);
+	}
 
 	length = 0;
 	Add("{\"max\":%d,\"players\":[", min(MAXPLAYERS-1, cv_maxconnections.value));

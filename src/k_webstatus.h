@@ -18,6 +18,12 @@ extern "C" {
 // with who is connected. Does nothing if that isn't set.
 void K_UpdateWebStatus(void);
 
+// Players an admin stopped from using text chat. Lasts until the server closes,
+// also when they leave and come back.
+boolean K_IsChatMuted(INT32 playernum);
+void Command_ChatMute(void);
+void Command_ChatUnmute(void);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif
