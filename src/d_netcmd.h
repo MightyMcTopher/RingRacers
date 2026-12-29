@@ -218,6 +218,11 @@ boolean G_GamestateUsesExitLevel(void);
 void D_GameTypeChanged(INT32 lastgametype); // not a real _OnChange function anymore
 void D_MapChange(UINT16 pmapnum, INT32 pgametype, boolean pencoremode, boolean presetplayers, INT32 pdelay, boolean pskipprecutscene, boolean pforcespecialstage);
 void D_SetupVote(INT16 newgametype);
+
+// McTophia: maps that an admin put up for the next vote. One of the four always stays random.
+#define MAXNOMINATED 3 // less than VOTE_NUM_LEVELS
+extern UINT16 nominatedmaps[MAXNOMINATED];
+extern UINT8 numnominated;
 void D_ModifyClientVote(UINT8 player, SINT8 voted);
 void D_PickVote(SINT8 angry_map);
 void ObjectPlace_OnChange(void);

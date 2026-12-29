@@ -350,6 +350,24 @@ static void AddServer(void)
 	}
 
 	Add(",\"gear\":%d,\"gearset\":%d", gamespeed + 1, cv_kartspeed.value + 1);
+	Add(",\"nominated\":[");
+	{
+		boolean first = true;
+		INT32 i;
+
+		for (i = 0; i < numnominated; i++)
+		{
+			const mapheader_t *header = nominatedmaps[i] < nummapheaders ? mapheaderinfo[nominatedmaps[i]] : NULL;
+
+			if (!header || !header->lumpname)
+				continue;
+			if (!first)
+				Add(",");
+			AddString(header->lumpname);
+			first = false;
+		}
+	}
+	Add("]");
 	Add(",\"state\":\"%s\"",
 		gamestate == GS_LEVEL ? "level" :
 		gamestate == GS_INTERMISSION ? "intermission" :

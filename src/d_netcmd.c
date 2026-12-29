@@ -123,6 +123,7 @@ static void Command_Map_f(void);
 static void Command_RandomMap(void);
 static void Command_RestartLevel(void);
 static void Command_QueueMap_f(void);
+static void Command_NominateMap_f(void); // McTophia
 static void Command_ResetCamera_f(void);
 
 static void Command_View_f (void);
@@ -399,6 +400,7 @@ void D_RegisterServerCommands(void)
 	COM_AddDebugCommand("randommap", Command_RandomMap);
 	COM_AddCommand("restartlevel", Command_RestartLevel);
 	COM_AddCommand("queuemap", Command_QueueMap_f);
+	COM_AddCommand("nominatemap", Command_NominateMap_f); // McTophia
 
 	COM_AddCommand("exitgame", Command_ExitGame_f);
 	COM_AddCommand("retry", Command_Retry_f);
@@ -2316,6 +2318,43 @@ void D_MapChange(UINT16 mapnum, INT32 newgametype, boolean pencoremode, boolean 
 	}
 }
 
+UINT16 nominatedmaps[MAXNOMINATED];
+UINT8 numnominated = 0;
+
+static void RemoveNomination(UINT8 which)
+{
+	numnominated--;
+	for (; which < numnominated; which++)
+		nominatedmaps[which] = nominatedmaps[which + 1];
+}
+
+// The next nominated map that can be played in this vote, or UINT16_MAX.
+// Others keep waiting, like a Battle map while the server is on Race.
+static UINT16 TakeNomination(UINT32 tolflags, UINT8 numPlayers)
+{
+	UINT8 i;
+
+	for (i = 0; i < numnominated; i++)
+	{
+		const UINT16 mapnum = nominatedmaps[i];
+		const mapheader_t *header = mapnum < nummapheaders ? mapheaderinfo[mapnum] : NULL;
+
+		if (header == NULL || header->lumpnum == LUMPERROR)
+		{
+			RemoveNomination(i--);
+			continue;
+		}
+
+		if (!(header->typeoflevel & tolflags) || numPlayers > header->playerLimit)
+			continue;
+
+		RemoveNomination(i);
+		return mapnum;
+	}
+
+	return UINT16_MAX;
+}
+
 void D_SetupVote(INT16 newgametype)
 {
 	const UINT32 rules = gametypes[newgametype]->rules;
@@ -2358,13 +2397,21 @@ void D_SetupVote(INT16 newgametype)
 
 	for (i = 0; i < VOTE_NUM_LEVELS; i++)
 	{
-		UINT16 m = G_RandMapPerPlayerCount(
-			G_TOLFlag(newgametype),
-			prevmap, false,
-			(i < VOTE_NUM_LEVELS-1),
-			votebuffer,
-			numPlayers
-		);
+		UINT16 m = UINT16_MAX;
+
+		// Nominated maps go first, so that the random ones can't be the same.
+		// The last one is always random, and is the one that may get Encore.
+		if (i < VOTE_NUM_LEVELS-1)
+			m = TakeNomination(G_TOLFlag(newgametype), numPlayers);
+
+		if (m == UINT16_MAX)
+			m = G_RandMapPerPlayerCount(
+				G_TOLFlag(newgametype),
+				prevmap, false,
+				(i < VOTE_NUM_LEVELS-1),
+				votebuffer,
+				numPlayers
+			);
 		votebuffer[i] = m;
 		WRITEUINT16(p, m);
 	}
@@ -3270,6 +3317,80 @@ static void Command_QueueMap_f(void)
 	}
 
 	Handle_MapQueueSend(newmapnum-1, newgametype, newencoremode);
+
+	Z_Free(realmapname);
+	Z_Free(mapname);
+}
+
+static void Command_NominateMap_f(void)
+{
+	size_t first_option, option_remove;
+	char *mapname, *realmapname = NULL;
+	INT32 newmapnum;
+	UINT8 i;
+
+	if (!server || !Playing())
+	{
+		CONS_Printf(M_GetText("Only the server can use this.\n"));
+		return;
+	}
+
+	if (COM_CheckPartialParm("-c"))
+	{
+		numnominated = 0;
+		CONS_Printf("nominatemap: No maps are nominated now.\n");
+		return;
+	}
+
+	option_remove = COM_CheckPartialParm("-r");
+	if (!(first_option = COM_FirstOption()))
+		first_option = COM_Argc();
+
+	if (first_option < 2)
+	{
+		CONS_Printf("nominatemap <name / number> [-remove] / [-clear]: put a map up for the next vote (up to %d)\n", MAXNOMINATED);
+		for (i = 0; i < numnominated; i++)
+		{
+			char *title = G_BuildMapTitle(nominatedmaps[i] + 1);
+			CONS_Printf("nominatemap: %s is nominated.\n", title ? title : G_BuildMapName(nominatedmaps[i] + 1));
+			Z_Free(title);
+		}
+		return;
+	}
+
+	mapname = ConcatCommandArgv(1, first_option);
+	newmapnum = G_FindMapByNameOrCode(mapname, &realmapname);
+
+	if (newmapnum == 0)
+	{
+		CONS_Alert(CONS_ERROR, M_GetText("Could not find any map described as '%s'.\n"), mapname);
+		Z_Free(mapname);
+		return;
+	}
+
+	for (i = 0; i < numnominated; i++)
+	{
+		if (nominatedmaps[i] == newmapnum-1)
+			break;
+	}
+
+	if (option_remove)
+	{
+		if (i < numnominated)
+			RemoveNomination(i);
+		CONS_Printf("nominatemap: %s isn't nominated any more.\n", realmapname);
+	}
+	else if (i < numnominated)
+		CONS_Printf("nominatemap: %s is nominated.\n", realmapname);
+	else if (M_MapLocked(newmapnum) && !CV_CheatsEnabled())
+		CONS_Printf(M_GetText("Cheats must be enabled.\n"));
+	else if (numnominated >= MAXNOMINATED)
+		CONS_Printf("Too many maps are nominated. Remove one first.\n");
+	else
+	{
+		nominatedmaps[numnominated++] = newmapnum-1;
+		CONS_Printf("nominatemap: %s is nominated.\n", realmapname);
+	}
 
 	Z_Free(realmapname);
 	Z_Free(mapname);
